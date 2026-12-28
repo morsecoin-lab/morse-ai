@@ -1,15 +1,37 @@
 """Command-line entry point for Morse AI."""
 
+import sqlite3
 from argparse import ArgumentParser
+from contextlib import closing
 from importlib.metadata import version
+from pathlib import Path
+
+import httpx
+
+from .rss import FEEDS, collect
 
 
-def main() -> None:
+def main() -> int:
     parser = ArgumentParser(description="Morse AI news curation tools")
     parser.add_argument("--version", action="version", version=version("morse-ai"))
-    parser.parse_args()
-    parser.print_help()
+    commands = parser.add_subparsers(dest="command")
+    rss = commands.add_parser("collect", help="Collect RSS metadata into SQLite")
+    rss.add_argument("--source", choices=FEEDS, action="append", help="Repeat to select feeds")
+    rss.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
+    args = parser.parse_args()
+    if not args.command:
+        parser.print_help()
+        return 0
+    args.db.parent.mkdir(parents=True, exist_ok=True)
+    with (
+        closing(sqlite3.connect(args.db)) as db,
+        httpx.Client(
+            timeout=10,
+            headers={"User-Agent": "MorseAI/0.1 (+https://github.com/morsecoin-lab/morse-ai)"},
+        ) as client,
+    ):
+        return collect(client, db, list(dict.fromkeys(args.source or FEEDS)))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
