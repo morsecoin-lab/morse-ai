@@ -6,7 +6,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,7 +29,7 @@ class Assessment(BaseModel):
     relevance: int = Field(ge=0, le=100)
     importance: int = Field(ge=0, le=100)
     reason: str = Field(min_length=1, max_length=400)
-    tags: list[str] = Field(min_length=1, max_length=5)
+    tags: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1, max_length=5)
 
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS analyses (
@@ -42,8 +42,17 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS analyses (
 )"""
 
 
-def classify(path: Path, limit: int, execute: bool) -> int:
-    from anthropic import Anthropic, AnthropicError
+FAILURES = """CREATE TABLE IF NOT EXISTS analysis_failures (
+    url TEXT NOT NULL REFERENCES articles(url), model TEXT NOT NULL, prompt_version TEXT NOT NULL,
+    attempts INTEGER NOT NULL, last_error TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(url, model, prompt_version)
+)"""
+
+
+def classify(path: Path, limit: int, execute: bool, retry_failed: bool = False) -> int:
+    from anthropic import Anthropic, AnthropicError, transform_schema
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -54,11 +63,14 @@ def classify(path: Path, limit: int, execute: bool) -> int:
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db:
             db.execute(SCHEMA)
+            db.execute(FAILURES)
             pending = db.execute(
                 """SELECT url,source,title FROM articles a WHERE NOT EXISTS
                 (SELECT 1 FROM analyses b WHERE b.url=a.url AND model=? AND prompt_version=?)
+                AND EXISTS (SELECT 1 FROM analysis_failures f WHERE f.url=a.url
+                    AND f.model=? AND f.prompt_version=? AND attempts>=2) = ?
                 ORDER BY published_at DESC,url LIMIT ?""",
-                (model, VERSION, limit),
+                (model, VERSION, model, VERSION, retry_failed, limit),
             ).fetchall()
             print(f"Model: {model} | Selected: {len(pending)} | Prompt: {VERSION}")
             if not pending:
@@ -71,16 +83,54 @@ def classify(path: Path, limit: int, execute: bool) -> int:
                     payload = json.dumps(
                         {"source": source, "title": title[:500]}, ensure_ascii=False
                     )
-                    message = client.messages.parse(
-                        model=model,
-                        system=SYSTEM,
-                        max_tokens=512,
-                        output_format=Assessment,
-                        messages=[{"role": "user", "content": payload}],
-                    )
-                    item = message.parsed_output
-                    if message.stop_reason != "end_turn" or item is None:
-                        raise ValueError("Incomplete classification")
+                    # Keep usage accessible even when the structured output fails validation.
+                    message = None
+                    try:
+                        message = client.messages.create(
+                            model=model,
+                            system=SYSTEM,
+                            max_tokens=512,
+                            output_config={
+                                "format": {
+                                    "type": "json_schema",
+                                    "schema": transform_schema(Assessment),
+                                }
+                            },
+                            messages=[{"role": "user", "content": payload}],
+                        )
+                        text = next(
+                            (block.text for block in message.content if block.type == "text"), None
+                        )
+                        if message.stop_reason != "end_turn" or not text:
+                            raise ValueError("Incomplete classification")
+                        item = Assessment.model_validate_json(text)
+                    except ValueError:
+                        usage = message.usage if message is not None else None
+                        reason = (
+                            message.stop_reason
+                            if message and message.stop_reason != "end_turn"
+                            else "invalid_output"
+                        )
+                        with db:
+                            db.execute(
+                                """INSERT INTO analysis_failures
+                                (url,model,prompt_version,attempts,last_error,input_tokens,output_tokens)
+                                VALUES (?,?,?,1,?,?,?)
+                                ON CONFLICT(url,model,prompt_version) DO UPDATE SET
+                                    attempts=attempts+1,last_error=excluded.last_error,
+                                    input_tokens=input_tokens+excluded.input_tokens,
+                                    output_tokens=output_tokens+excluded.output_tokens,
+                                    updated_at=CURRENT_TIMESTAMP""",
+                                (
+                                    url,
+                                    model,
+                                    VERSION,
+                                    reason or "incomplete",
+                                    usage.input_tokens if usage else 0,
+                                    usage.output_tokens if usage else 0,
+                                ),
+                            )
+                        raise
                     recommend = item.relevance >= 70 and item.importance >= 40
                     with db:
                         db.execute(

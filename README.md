@@ -63,7 +63,7 @@ Set `ANTHROPIC_API_KEY` in the environment or local `.env`. Override `ANTHROPIC_
 
 The local SQLite `analyses` table records category, relevance, importance, Korean rationale, tags, recommendation, model, prompt version, and successful response token counts. The initial shortlist requires relevance ≥ 70 and importance ≥ 40. Treat scores as editorial suggestions based on headlines alone.
 
-Each valid response is committed separately. Rerunning skips existing URL/model/prompt combinations. A failed request stops the run. Avoid concurrent runs on one archive to prevent duplicate charges. The `sync` command only transfers article metadata.
+Each valid response is committed separately. Rerunning skips existing URL/model/prompt combinations. A failed request stops the run. After two invalid or incomplete responses for the same URL, model, and prompt version, normal runs skip that article. Preview these articles with `classify --retry-failed` and add `--execute` for a paid retry. The local `analysis_failures` table retains cumulative failed attempts and returned token usage even after a successful retry. Avoid concurrent runs on one archive to prevent duplicate charges. The `sync` command only transfers article metadata.
 
 ## Checks
 
