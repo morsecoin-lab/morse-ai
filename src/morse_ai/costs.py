@@ -33,6 +33,11 @@ def report(path: Path, *, details: bool = False) -> int:
                     "SELECT url, model, input_tokens, output_tokens, 0, attempts "
                     "FROM analysis_failures"
                 )
+            if "summaries" in tables:
+                queries.append(
+                    "SELECT url,model,input_tokens,output_tokens,summary IS NOT NULL,"
+                    "summary IS NULL FROM summaries"
+                )
             if not queries:
                 print("No classification usage recorded.")
                 return 0

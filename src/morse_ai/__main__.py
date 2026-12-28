@@ -32,12 +32,22 @@ def main() -> int:
     score.add_argument("--execute", action="store_true", help="Allow paid Claude requests")
     costs = commands.add_parser("costs", help="Estimate local Claude usage in USD")
     costs.add_argument("--details", action="store_true", help="Show each URL and model")
-    for command in (rss, upload, score, costs):
+    editor = commands.add_parser("summarize", help="Preview or draft Korean RSS summaries")
+    editor.add_argument("--source", choices=FEEDS)
+    editor.add_argument("--execute", action="store_true", help="Send RSS content to Claude (paid)")
+    editor.add_argument("--limit", type=int, default=1)
+    for command in (rss, upload, score, costs, editor):
         command.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 0
+    if args.command == "summarize":
+        from .editor import summarize
+
+        if not 1 <= args.limit <= 20:
+            editor.error("--limit must be between 1 and 20")
+        return summarize(args.db, args.limit, args.execute, args.source)
     if args.command == "costs":
         from .costs import report
 
