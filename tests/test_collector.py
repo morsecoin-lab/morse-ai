@@ -26,7 +26,9 @@ def test_http_retry_limit(status: int, attempts: int, monkeypatch: pytest.Monkey
     assert len(requests) == attempts
 
 
-@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError])
+@pytest.mark.parametrize(
+    "error", [httpx.ReadTimeout, httpx.ConnectError, httpx.RemoteProtocolError]
+)
 def test_network_retry_limit(
     error: type[httpx.RequestError], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -50,10 +52,13 @@ def test_collect_cli_reopens_database(
     path = tmp_path / "nested" / "articles.sqlite3"
     requests: list[str] = []
 
-    def fetch(client: httpx.Client, url: str) -> bytes:
+    def fetch(client: httpx.Client, url: str) -> tuple[bytes, str]:
         requests.append(url)
-        return b"""<rss version='2.0'><channel><item><title>Radio</title>
-        <link>https://example.org/post</link></item></channel></rss>"""
+        return (
+            b"""<rss version='2.0'><channel><item><title>Radio</title>
+        <link>https://example.org/post</link></item></channel></rss>""",
+            url,
+        )
 
     monkeypatch.setattr(rss, "download", fetch)
     monkeypatch.setattr(
@@ -83,3 +88,43 @@ def test_no_subcommand_shows_help(
     monkeypatch.setattr(sys, "argv", ["morse_ai"])
     assert main() == 0
     assert "collect" in capsys.readouterr().out
+
+
+def test_compressed_feed_rejected_before_reading() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(
+            200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"invalid gzip")
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ValueError, match="Unexpected compressed feed"):
+            rss.download(client, rss.FEEDS["arrl"])
+
+
+def test_relative_link_after_retry_and_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rss, "sleep", lambda _: None)
+    target = "https://example.org/news/feed.xml"
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("disconnected", request=request)
+        if str(request.url) != target:
+            return httpx.Response(302, headers={"Location": target})
+        return httpx.Response(
+            200,
+            content=b"""<rss version="2.0"><channel>
+            <item><title>CW</title><link>post</link></item></channel></rss>""",
+        )
+
+    with (
+        closing(sqlite3.connect(":memory:")) as db,
+        httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True) as client,
+    ):
+        assert rss.collect(client, db, ["arrl"]) == 0
+        assert calls == [rss.FEEDS["arrl"], rss.FEEDS["arrl"], target]
+        assert db.execute("SELECT url FROM articles").fetchall() == [
+            ("https://example.org/news/post",)
+        ]

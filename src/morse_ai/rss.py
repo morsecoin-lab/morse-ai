@@ -52,29 +52,36 @@ def normalize(link: str) -> str | None:
     return urlunsplit((parts.scheme, host, parts.path or "/", query, ""))
 
 
-def download(client: httpx.Client, url: str) -> bytes:
+def download(client: httpx.Client, url: str) -> tuple[bytes, str]:
     for attempt in range(2):
         try:
-            with client.stream("GET", url) as response:
+            with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
                 if response.status_code in (502, 503, 504) and not attempt:
                     pass
                 else:
                     response.raise_for_status()
+                    # HTTPX decodes compressed data before iter_bytes applies chunk_size.
+                    encoding = response.headers.get("content-encoding", "identity")
+                    if encoding.strip().lower() != "identity":
+                        raise ValueError("Unexpected compressed feed")
                     data = bytearray()
                     for chunk in response.iter_bytes(chunk_size=65536):
                         if len(data) + len(chunk) > MAX_BYTES:
                             raise ValueError("Feed exceeds size limit")
                         data.extend(chunk)
-                    return bytes(data)
-        except (httpx.NetworkError, httpx.TimeoutException):
+                    return bytes(data), str(response.url)
+        except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError):
             if attempt:
                 raise
         sleep(1)
     raise RuntimeError("Retry exhausted")
 
 
-def ingest(db: sqlite3.Connection, source: str, content: bytes) -> Result:
-    feed = feedparser.parse(BytesIO(content))
+def ingest(db: sqlite3.Connection, source: str, content: bytes, feed_url: str = "") -> Result:
+    feed = feedparser.parse(
+        BytesIO(content),
+        response_headers={"content-location": feed_url, "content-type": "application/xml"},
+    )
     if feed.bozo or not feed.version:
         raise ValueError("Invalid RSS or Atom document")
     result = Result(fetched=len(feed.entries))
@@ -112,7 +119,8 @@ def collect(client: httpx.Client, db: sqlite3.Connection, sources: list[str]) ->
     failures = 0
     for source in sources:
         try:
-            result = ingest(db, source, download(client, FEEDS[source]))
+            content, feed_url = download(client, FEEDS[source])
+            result = ingest(db, source, content, feed_url)
         except (httpx.HTTPError, ValueError, sqlite3.Error) as error:
             print(f"{source}: failed ({error})")
             failures += 1
