@@ -19,6 +19,9 @@ def main() -> int:
     rss = commands.add_parser("collect", help="Collect RSS metadata into SQLite")
     rss.add_argument("--source", choices=FEEDS, action="append", help="Repeat to select feeds")
     upload = commands.add_parser("sync", help="Copy existing SQLite metadata to Supabase")
+    upload.add_argument(
+        "--analyses", action="store_true", help="Include successful classifier results"
+    )
     score = commands.add_parser("classify", help="Preview or score local headlines with Claude")
     score.add_argument("--limit", type=int, default=5, help="Maximum articles per run (1-100)")
     score.add_argument(
@@ -40,7 +43,7 @@ def main() -> int:
             score.error("--limit must be between 1 and 100")
         return classify(args.db, args.limit, args.execute, args.retry_failed)
     if args.command == "sync":
-        return sync(args.db)
+        return sync(args.db, analyses=args.analyses)
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with (
         closing(sqlite3.connect(args.db)) as db,
