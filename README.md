@@ -49,6 +49,22 @@ uv run python -m morse_ai sync --db data/articles.sqlite3
 
 Sync reads the existing SQLite archive and inserts metadata into `news.articles` over TLS. Batches of 250 share one transaction. Existing URLs are skipped. A failed batch rolls back the import. Collection alone never writes to Supabase.
 
+## Triage headlines with Claude
+
+```sh
+# Preview the next five candidates without sending data
+uv run python -m morse_ai classify
+
+# Paid request for one headline, after setting ANTHROPIC_API_KEY
+uv run python -m morse_ai classify --limit 1 --execute
+```
+
+Set `ANTHROPIC_API_KEY` in the environment or local `.env`. Override `ANTHROPIC_MODEL` to select another Claude model with structured output support. Each run selects 1–100 unscored articles, newest first. Only the publisher ID and up to 500 title characters are sent as article data.
+
+The local SQLite `analyses` table records category, relevance, importance, Korean rationale, tags, recommendation, model, prompt version, and successful response token counts. The initial shortlist requires relevance ≥ 70 and importance ≥ 40. Treat scores as editorial suggestions based on headlines alone.
+
+Each valid response is committed separately. Rerunning skips existing URL/model/prompt combinations. A failed request stops the run. Avoid concurrent runs on one archive to prevent duplicate charges. The `sync` command only transfers article metadata.
+
 ## Checks
 
 Tests use local fixtures, mocked HTTP responses, and in-memory SQLite databases. No live feeds are required.
@@ -62,7 +78,7 @@ uv run pytest
 
 ## Roadmap
 
-1. Rank articles and draft multilingual summaries with source references.
+1. Evaluate headline ranking and draft multilingual summaries with source references.
 2. Send drafts to Morse Coin for human review before publication.
 
 Keep credentials in a local `.env` file. Use synthetic fixtures in tests.

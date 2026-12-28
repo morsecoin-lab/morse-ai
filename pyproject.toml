@@ -5,9 +5,11 @@ description = "AI-assisted news curation for amateur radio, Morse code, and tele
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anthropic>=0.80",
     "feedparser>=6.0.14",
     "httpx>=0.29.0",
     "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.10,<3",
     "python-dotenv>=1.2.5",
 ]
 
