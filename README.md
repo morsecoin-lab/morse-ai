@@ -75,6 +75,17 @@ uv run python -m morse_ai sync --analyses
 
 This imports articles first, then successful analyses from the same SQLite snapshot. Both writes commit together. The writer can insert new results but cannot read or replace them. Each URL, model, and prompt version combination is stored once. Failed attempts and their token counts stay local. This command makes no Claude requests.
 
+## Estimate Claude costs
+
+```sh
+uv run python -m morse_ai costs
+uv run python -m morse_ai costs --details --db data/articles.sqlite3
+```
+
+The report reads SQLite without contacting Claude or Supabase. It combines successful analyses and recorded failed attempts across prompt versions. Details group costs by URL and model. The average divides total estimated spend by distinct article URLs.
+
+The [standard Claude rates](https://platform.claude.com/docs/en/about-claude/pricing) used for Sonnet 5.6 are USD 2 per million input tokens and USD 10 per million output tokens. These rates are applied to all recorded usage. Models without a configured rate are listed separately and excluded from the priced subtotal. Estimates exclude cache charges, discounts, taxes, and any usage missing from the local archive.
+
 ## Checks
 
 Tests use local fixtures, mocked HTTP responses, and in-memory SQLite databases. No live feeds are required.
