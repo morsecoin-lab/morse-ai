@@ -75,6 +75,21 @@ uv run python -m morse_ai sync --analyses
 
 This imports articles first, then successful analyses from the same SQLite snapshot. Both writes commit together. The writer can insert new results but cannot read or replace them. Each URL, model, and prompt version combination is stored once. Failed attempts and their token counts stay local. This command makes no Claude requests.
 
+## Draft Korean and English summaries
+
+```sh
+uv run python -m morse_ai summarize --limit 10
+uv run python -m morse_ai summarize --source rsgb --limit 1 --execute
+uv run python -m morse_ai summarize --saved --language ko --limit 10
+uv run python -m morse_ai summarize --saved --language en --limit 10
+```
+
+Choose `--language ko`, `en`, or `both` (default). New bilingual drafts use one Claude request per article. When a Korean draft already exists for the same model, only English is requested. Use `--saved` for offline reading without API charges. This displays available translations only. Existing SQLite archives keep Korean text in `summary` and gain a nullable `summary_en` column.
+
+Run after classification. Preview fetches public feeds without calling Claude. Only the latest recommended articles still in the feed with a publisher content field of at least 200 cleaned characters qualify. Feed excerpts are excluded. The shortest eligible bodies are selected first.
+
+With `--execute`, Claude receives the source ID, headline and first 12,000 body characters (1 article by default, maximum 20). Check source permissions before sending content. Review drafts against their original links before publishing. The CLI prints drafts and stores them in local SQLite `summaries` with the URL, model, prompt version, original character count and usage. No body is persisted. Truncated inputs have `body_chars > 12000`. Invalid returned drafts are recorded with a null summary. Repeat runs skip recorded URL/model/version combinations, including invalid drafts. Run one process per archive. Summaries stay local.
+
 ## Estimate Claude costs
 
 ```sh
@@ -82,7 +97,7 @@ uv run python -m morse_ai costs
 uv run python -m morse_ai costs --details --db data/articles.sqlite3
 ```
 
-The report reads SQLite without contacting Claude or Supabase. It combines successful analyses and recorded failed attempts across prompt versions. Details group costs by URL and model. The average divides total estimated spend by distinct article URLs.
+The report reads SQLite without contacting Claude or Supabase. It combines summary calls, successful analyses and recorded failed attempts across prompt versions. Details group costs by URL and model. The average divides total estimated spend by distinct article URLs.
 
 The [standard Claude rates](https://platform.claude.com/docs/en/about-claude/pricing) used for Sonnet 5.6 are USD 2 per million input tokens and USD 10 per million output tokens. These rates are applied to all recorded usage. Models without a configured rate are listed separately and excluded from the priced subtotal. Estimates exclude cache charges, discounts, taxes, and any usage missing from the local archive.
 
@@ -99,7 +114,7 @@ uv run pytest
 
 ## Roadmap
 
-1. Evaluate headline ranking and draft multilingual summaries with source references.
+1. Evaluate headline ranking and translate reviewed summaries with source references.
 2. Send drafts to Morse Coin for human review before publication.
 
 Keep credentials in a local `.env` file. Use synthetic fixtures in tests.

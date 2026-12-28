@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import BytesIO
 from time import sleep
+from typing import Any
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import feedparser  # type: ignore[import-untyped]
@@ -77,20 +78,25 @@ def download(client: httpx.Client, url: str) -> tuple[bytes, str]:
     raise RuntimeError("Retry exhausted")
 
 
-def ingest(db: sqlite3.Connection, source: str, content: bytes, feed_url: str = "") -> Result:
+def parse_feed(content: bytes, feed_url: str) -> list[dict[str, Any]]:
     feed = feedparser.parse(
         BytesIO(content),
         response_headers={"content-location": feed_url, "content-type": "application/xml"},
     )
     if feed.bozo or not feed.version:
         raise ValueError("Invalid RSS or Atom document")
-    result = Result(fetched=len(feed.entries))
+    return list(feed.entries)
+
+
+def ingest(db: sqlite3.Connection, source: str, content: bytes, feed_url: str = "") -> Result:
+    entries = parse_feed(content, feed_url)
+    result = Result(fetched=len(entries))
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS articles (
             url TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL,
             published_at TEXT, collected_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
-        for entry in feed.entries:
+        for entry in entries:
             title = entry.get("title", "").strip()
             url = normalize(entry.get("link", ""))
             if not title or not url:
