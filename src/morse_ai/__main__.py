@@ -19,12 +19,26 @@ def main() -> int:
     rss = commands.add_parser("collect", help="Collect RSS metadata into SQLite")
     rss.add_argument("--source", choices=FEEDS, action="append", help="Repeat to select feeds")
     upload = commands.add_parser("sync", help="Copy existing SQLite metadata to Supabase")
-    for command in (rss, upload):
+    score = commands.add_parser("classify", help="Preview or score local headlines with Claude")
+    score.add_argument("--limit", type=int, default=5, help="Maximum articles per run (1-100)")
+    score.add_argument(
+        "--retry-failed",
+        action="store_true",
+        help="Select only articles with two or more failed validations",
+    )
+    score.add_argument("--execute", action="store_true", help="Allow paid Claude requests")
+    for command in (rss, upload, score):
         command.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 0
+    if args.command == "classify":
+        from .classifier import classify
+
+        if not 1 <= args.limit <= 100:
+            score.error("--limit must be between 1 and 100")
+        return classify(args.db, args.limit, args.execute, args.retry_failed)
     if args.command == "sync":
         return sync(args.db)
     args.db.parent.mkdir(parents=True, exist_ok=True)
