@@ -34,9 +34,11 @@ def report(path: Path, *, details: bool = False) -> int:
                     "FROM analysis_failures"
                 )
             if "summaries" in tables:
+                cols = {row[1] for row in db.execute("PRAGMA table_info(summaries)")}
+                result = "coalesce(summary,summary_en)" if "summary_en" in cols else "summary"
                 queries.append(
-                    "SELECT url,model,input_tokens,output_tokens,summary IS NOT NULL,"
-                    "summary IS NULL FROM summaries"
+                    f"SELECT url,model,input_tokens,output_tokens,{result} IS NOT NULL,"
+                    f"{result} IS NULL FROM summaries"
                 )
             if not queries:
                 print("No classification usage recorded.")

@@ -75,12 +75,16 @@ uv run python -m morse_ai sync --analyses
 
 This imports articles first, then successful analyses from the same SQLite snapshot. Both writes commit together. The writer can insert new results but cannot read or replace them. Each URL, model, and prompt version combination is stored once. Failed attempts and their token counts stay local. This command makes no Claude requests.
 
-## Draft Korean summaries
+## Draft Korean and English summaries
 
 ```sh
 uv run python -m morse_ai summarize --limit 10
 uv run python -m morse_ai summarize --source rsgb --limit 1 --execute
+uv run python -m morse_ai summarize --saved --language ko --limit 10
+uv run python -m morse_ai summarize --saved --language en --limit 10
 ```
+
+Choose `--language ko`, `en`, or `both` (default). New bilingual drafts use one Claude request per article. When a Korean draft already exists for the same model, only English is requested. Use `--saved` for offline reading without API charges. This displays available translations only. Existing SQLite archives keep Korean text in `summary` and gain a nullable `summary_en` column.
 
 Run after classification. Preview fetches public feeds without calling Claude. Only the latest recommended articles still in the feed with a publisher content field of at least 200 cleaned characters qualify. Feed excerpts are excluded. The shortest eligible bodies are selected first.
 
