@@ -30,12 +30,18 @@ def main() -> int:
         help="Select only articles with two or more failed validations",
     )
     score.add_argument("--execute", action="store_true", help="Allow paid Claude requests")
-    for command in (rss, upload, score):
+    costs = commands.add_parser("costs", help="Estimate local Claude usage in USD")
+    costs.add_argument("--details", action="store_true", help="Show each URL and model")
+    for command in (rss, upload, score, costs):
         command.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 0
+    if args.command == "costs":
+        from .costs import report
+
+        return report(args.db, details=args.details)
     if args.command == "classify":
         from .classifier import classify
 
