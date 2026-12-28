@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: ko-KR
+reviews:
+  profile: chill
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^main$"
+  path_filters:
+    - "!uv.lock"
+  path_instructions:
+    - path: "src/morse_ai/**/*.py"
+      instructions: "외부 입력 검증, 재시도 횟수와 타임아웃, 기사 중복 및 누락, 트랜잭션 경계와 로그의 민감정보 노출을 확인해 주세요."
+    - path: "tests/**/*.py"
+      instructions: "실제 네트워크나 사용자 DB에 의존하지 않는지, 실패와 재실행 시 데이터가 유지되는지 검토해 주세요."
+    - path: ".github/workflows/**"
+      instructions: "최소 권한, 외부 PR 입력 처리, 액션 버전 고정과 시크릿 노출 가능성을 검토해 주세요."
