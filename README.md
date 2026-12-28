@@ -4,7 +4,7 @@ Morse AI is the news curation project for [Morse Coin](https://github.com/morsec
 
 ## Development
 
-Install Python 3.12 and uv. No API credentials are required.
+Install Python 3.12 and uv. Local collection and tests require no credentials.
 
 ```sh
 uv sync --locked
@@ -39,6 +39,16 @@ Run the same command again to check for new stories. The first entry for each UR
 
 A failed source leaves successful imports intact. The command prints the failure count and exits with status 1 if any source failed. Rerun it to retry.
 
+## Sync to Supabase
+
+Apply `supabase/migrations/018_news_ingestion.sql` from Morse Coin once and provision a login password separately for `morse_news_ingest`. Keep the PostgreSQL connection URI in `NEWS_DATABASE_URL` in the environment or local `.env`. Use the session pooler with the writer account, never an admin account.
+
+```sh
+uv run python -m morse_ai sync --db data/articles.sqlite3
+```
+
+Sync reads the existing SQLite archive and inserts metadata into `news.articles` over TLS. Batches of 250 share one transaction. Existing URLs are skipped. A failed batch rolls back the import. Collection alone never writes to Supabase.
+
 ## Checks
 
 Tests use local fixtures, mocked HTTP responses, and in-memory SQLite databases. No live feeds are required.
@@ -52,8 +62,7 @@ uv run pytest
 
 ## Roadmap
 
-1. Sync collected metadata to Supabase.
-2. Rank articles and draft multilingual summaries with source references.
-3. Send drafts to Morse Coin for human review before publication.
+1. Rank articles and draft multilingual summaries with source references.
+2. Send drafts to Morse Coin for human review before publication.
 
 Keep credentials in a local `.env` file. Use synthetic fixtures in tests.

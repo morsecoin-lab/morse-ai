@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 
 from .rss import FEEDS, collect
+from .sync import sync
 
 
 def main() -> int:
@@ -17,11 +18,15 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command")
     rss = commands.add_parser("collect", help="Collect RSS metadata into SQLite")
     rss.add_argument("--source", choices=FEEDS, action="append", help="Repeat to select feeds")
-    rss.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
+    upload = commands.add_parser("sync", help="Copy existing SQLite metadata to Supabase")
+    for command in (rss, upload):
+        command.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 0
+    if args.command == "sync":
+        return sync(args.db)
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with (
         closing(sqlite3.connect(args.db)) as db,
