@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from bs4 import BeautifulSoup
@@ -13,7 +14,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field
 
 from .classifier import MODEL
-from .rss import FEEDS, download, normalize, parse_feed
+from .rss import FEEDS, MAX_BYTES, download, normalize, parse_feed
 
 VERSIONS = {"ko": "rss-ko-v1", "en": "rss-en-v1", "both": "rss-ko-en-v1"}
 SYSTEM = """Write editorial drafts for amateur radio readers in {languages}.
@@ -64,6 +65,37 @@ def clean_body(value: str, kind: str) -> str:
     return " ".join(value.split())
 
 
+class AuthorizedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    url: str
+    body: str
+    kind: Literal["text/plain", "text/html"] = "text/plain"
+    ai_authorized: bool = Field(strict=True)
+
+
+def authorized_bodies(path: Path, wanted: set[str]) -> dict[str, str]:
+    """Read operator-approved text only. Never dereference file-supplied URLs."""
+    result: dict[str, str] = {}
+    seen: set[str] = set()
+    with path.open("rb") as stream:
+        while line := stream.readline(MAX_BYTES + 1):
+            if len(line) > MAX_BYTES:
+                raise ValueError("Oversized input record")
+            if not line.strip():
+                continue
+            entry = AuthorizedBody.model_validate_json(line)
+            url = normalize(entry.url)
+            if not url or url in seen:
+                raise ValueError("Invalid or duplicate article URL")
+            seen.add(url)
+            if not entry.ai_authorized or url not in wanted:
+                continue
+            text = clean_body(entry.body, entry.kind)
+            if len(text) >= 200:
+                result[url] = text
+    return result
+
+
 def bodies(client: httpx.Client, source: str, wanted: set[str]) -> dict[str, str]:
     raw, feed_url = download(client, FEEDS[source])
     results: dict[str, str] = {}
@@ -80,7 +112,10 @@ def bodies(client: httpx.Client, source: str, wanted: set[str]) -> dict[str, str
 
 def prepare(db: sqlite3.Connection) -> None:
     db.execute(SCHEMA)
-    if "summary_en" not in {row[1] for row in db.execute("PRAGMA table_info(summaries)")}:
+    cols = {row[1] for row in db.execute("PRAGMA table_info(summaries)")}
+    if "body_source" not in cols:
+        db.execute("ALTER TABLE summaries ADD COLUMN body_source TEXT NOT NULL DEFAULT 'rss'")
+    if "summary_en" not in cols:
         db.execute("ALTER TABLE summaries ADD COLUMN summary_en TEXT")
 
 
@@ -111,6 +146,7 @@ def summarize(
     source: str | None = None,
     language: str = "both",
     saved: bool = False,
+    body_file: Path | None = None,
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
 
@@ -154,23 +190,36 @@ def summarize(
                     pending.append((url, name, title))
             texts: dict[str, str] = {}
             failed = False
-            with httpx.Client(timeout=10, headers={"User-Agent": "MorseAI/0.1"}) as client:
-                for name in FEEDS:
-                    wanted = {url for url, s, _ in pending if s == name}
-                    if wanted:
-                        try:
-                            texts.update(bodies(client, name, wanted))
-                        except (httpx.HTTPError, ValueError):
-                            print(f"{name}: feed unavailable", file=sys.stderr)
-                            failed = True
+            if body_file is not None:
+                try:
+                    texts = authorized_bodies(body_file, {url for url, _, _ in pending})
+                except (OSError, ValueError):
+                    print(
+                        "Check the authorized JSONL file, record size and unique URLs.",
+                        file=sys.stderr,
+                    )
+                    return 1
+            else:
+                with httpx.Client(timeout=10, headers={"User-Agent": "MorseAI/0.1"}) as client:
+                    for name in FEEDS:
+                        if name == "arrl":
+                            continue
+                        wanted = {url for url, s, _ in pending if s == name}
+                        if wanted:
+                            try:
+                                texts.update(bodies(client, name, wanted))
+                            except (httpx.HTTPError, ValueError):
+                                print(f"{name}: feed unavailable", file=sys.stderr)
+                                failed = True
+            origin = "Local" if body_file is not None else "RSS"
             selected = sorted(
                 (len(texts[url]), url, s, title) for url, s, title in pending if url in texts
             )
             print(
-                f"Pending: {len(pending)} | RSS bodies: {len(selected)}"
+                f"Pending: {len(pending)} | {origin} bodies: {len(selected)}"
                 f" | Selected: {min(limit, len(selected))}"
             )
-            if not execute:
+            if not execute or not selected:
                 for size, url, s, _ in selected[:limit]:
                     print(f"{s} | {modes[url]} | {size} chars | {url}")
                 return int(failed)
@@ -215,8 +264,9 @@ def summarize(
                     with db:
                         db.execute(
                             """INSERT INTO summaries
-                          (url,model,prompt_version,summary,summary_en,body_chars,input_tokens,output_tokens)
-                          VALUES (?,?,?,?,?,?,?,?)""",
+                          (url,model,prompt_version,summary,summary_en,body_chars,
+                           input_tokens,output_tokens,body_source)
+                          VALUES (?,?,?,?,?,?,?,?,?)""",
                             (
                                 url,
                                 model,
@@ -226,6 +276,7 @@ def summarize(
                                 size,
                                 message.usage.input_tokens,
                                 message.usage.output_tokens,
+                                origin.lower(),
                             ),
                         )
                     if not summary and not summary_en:

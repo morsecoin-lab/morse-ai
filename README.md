@@ -90,6 +90,22 @@ Run after classification. Preview fetches public feeds without calling Claude. O
 
 With `--execute`, Claude receives the source ID, headline and first 12,000 body characters (1 article by default, maximum 20). Check source permissions before sending content. Review drafts against their original links before publishing. The CLI prints drafts and stores them in local SQLite `summaries` with the URL, model, prompt version, original character count and usage. No body is persisted. Truncated inputs have `body_chars > 12000`. Invalid returned drafts are recorded with a null summary. Repeat runs skip recorded URL/model/version combinations, including invalid drafts. Run one process per archive. Summaries stay local.
 
+### When the feed lacks full text
+
+Automatic summary collection skips ARRL pending permission. This applies to summaries only. See [ARRL copyright](https://www.arrl.org/copyright).
+
+For material you have permission to send to Claude, create a UTF-8 JSONL file in the Git-ignored `data/` directory. Use `true` only after verifying permission. The flag records your decision and does not grant rights. Example with an inactive record:
+
+```json
+{"url":"https://example.org/news/1","kind":"text/plain","body":"Replace with approved full text.","ai_authorized":false}
+```
+
+```sh
+uv run python -m morse_ai summarize --authorized-bodies data/bodies.jsonl --limit 10
+```
+
+This mode reads only the specified file. It never visits supplied URLs or fills the remaining quota with RSS content. Use one record per line (up to 2 MB) with plain text or `text/html`. Unapproved, unmatched, non-recommended, short and already processed items are skipped. Invalid records or duplicate normalized URLs stop the run before any paid request. Review the preview before adding `--execute`. Language and source filters still apply. SQLite records `body_source` as `local` or `rss`. Manage the original file separately.
+
 ## Estimate Claude costs
 
 ```sh
