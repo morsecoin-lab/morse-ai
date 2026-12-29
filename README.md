@@ -75,6 +75,16 @@ uv run python -m morse_ai sync --analyses
 
 This imports articles first, then successful analyses from the same SQLite snapshot. Both writes commit together. The writer can insert new results but cannot read or replace them. Each URL, model, and prompt version combination is stored once. Failed attempts and their token counts stay local. This command makes no Claude requests.
 
+## Sync private drafts
+
+Apply `029_news_summaries.sql` from morse-coin after the article migration, then run
+`uv run python -m morse_ai sync --summaries`. Add `--analyses` to include classifications
+in the same transaction. This sends article metadata, Korean and/or English drafts,
+source type, body length, generation identifiers, timestamp and token counts.
+Raw bodies and failed drafts stay local. A bilingual response counts once.
+Older archives default to RSS. Repeated imports skip existing URL/model/prompt keys.
+This command makes no AI calls and does not publish drafts.
+
 ## Draft Korean and English summaries
 
 ```sh
