@@ -56,6 +56,8 @@ def main() -> int:
     editor.add_argument("--limit", type=int, default=1)
     for command in (rss, upload, score, costs, editor):
         command.add_argument("--db", type=Path, default=Path("data/articles.sqlite3"))
+    for command in (score, editor):
+        command.add_argument("--cloud", action="store_true", help="Check shared request limits")
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
@@ -75,6 +77,7 @@ def main() -> int:
             args.language,
             args.saved,
             args.authorized_bodies,
+            cloud=args.cloud,
         )
     if args.command == "costs":
         from .costs import report
@@ -85,7 +88,7 @@ def main() -> int:
 
         if not 1 <= args.limit <= 100:
             score.error("--limit must be between 1 and 100")
-        return classify(args.db, args.limit, args.execute, args.retry_failed)
+        return classify(args.db, args.limit, args.execute, args.retry_failed, cloud=args.cloud)
     if args.command == "sync":
         return sync(args.db, analyses=args.analyses, summaries=args.summaries)
     args.db.parent.mkdir(parents=True, exist_ok=True)

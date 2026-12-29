@@ -51,8 +51,12 @@ FAILURES = """CREATE TABLE IF NOT EXISTS analysis_failures (
 )"""
 
 
-def classify(path: Path, limit: int, execute: bool, retry_failed: bool = False) -> int:
+def classify(
+    path: Path, limit: int, execute: bool, retry_failed: bool = False, *, cloud: bool = False
+) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
+
+    from .cloud import check
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -70,8 +74,11 @@ def classify(path: Path, limit: int, execute: bool, retry_failed: bool = False) 
                 AND EXISTS (SELECT 1 FROM analysis_failures f WHERE f.url=a.url
                     AND f.model=? AND f.prompt_version=? AND attempts>=2) = ?
                 ORDER BY published_at DESC,url LIMIT ?""",
-                (model, VERSION, model, VERSION, retry_failed, limit),
+                (model, VERSION, model, VERSION, retry_failed, -1 if cloud else limit),
             ).fetchall()
+            if cloud:
+                eligible = check({row[0]: "headline" for row in pending})
+                pending = [row for row in pending if row[0] in eligible][:limit]
             print(f"Model: {model} | Selected: {len(pending)} | Prompt: {VERSION}")
             if not pending:
                 return 0
@@ -80,6 +87,8 @@ def classify(path: Path, limit: int, execute: bool, retry_failed: bool = False) 
                 return 0
             with Anthropic(api_key=key, timeout=45, max_retries=0) as client:
                 for url, source, title in pending:
+                    if cloud and not check({url: "headline"}, reserve=True):
+                        continue
                     payload = json.dumps(
                         {"source": source, "title": title[:500]}, ensure_ascii=False
                     )
