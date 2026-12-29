@@ -144,3 +144,31 @@ uv run pytest
 2. Send drafts to Morse Coin for human review before publication.
 
 Keep credentials in a local `.env` file. Use synthetic fixtures in tests.
+
+## Shared AI request limits
+
+Apply morse-coin migration 033 after 018, 019 and 029. Use the limited news writer.
+Run these steps with the same SQLite archive. Preview without --execute first.
+
+~~~sh
+uv run python -m morse_ai sync --analyses
+uv run python -m morse_ai classify --cloud --limit 30
+uv run python -m morse_ai summarize --cloud --limit 5
+~~~
+
+For paid runs append --execute to the AI commands. Sync successful classifications
+before summarizing and run sync --summaries afterwards. Keep the archive until sync succeeds.
+For a fresh collection with no analyses table, run plain sync first.
+Cloud checks skip URLs already analyzed across model versions and request only missing
+summary languages. They do not download prior results into an empty archive.
+
+Only --cloud executions reserve calls. The shared daily caps reset at midnight in Seoul:
+30 headline calls and 5 summary calls (both languages together count once).
+Preview checks eligibility without consuming slots. These are request limits, not USD caps.
+Local commands without --cloud remain independent. No automatic SDK retries.
+
+Reservations persist across days for deduplication, even after errors. If interrupted,
+check provider usage and local results first, then retry sync if possible. If no result
+can be recovered, an operator must review the specific news.ai_requests row before
+manually removing it for a paid retry. Wait until the next KST day to preserve today's count.
+Never remove reservations while a worker might still be processing them.

@@ -103,3 +103,14 @@ def test_repeated_failures_and_usage(archive: Path, monkeypatch: pytest.MonkeyPa
         assert classify(archive, 2, True, retry_failed=True) == 0
         assert classify(archive, 2, True, retry_failed=True) == 0
         assert create.call_count == 4
+
+
+def test_cloud_checks_before_limit_and_reserves_before_call(
+    archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    with patch("anthropic.Anthropic") as client, patch("morse_ai.cloud.check") as check:
+        check.side_effect = [{"b": "headline"}, {}]
+        assert classify(archive, 1, True, cloud=True) == 0
+        check.assert_called_with({"b": "headline"}, reserve=True)
+        client.return_value.__enter__.return_value.messages.create.assert_not_called()

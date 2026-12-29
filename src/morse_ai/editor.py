@@ -147,8 +147,12 @@ def summarize(
     language: str = "both",
     saved: bool = False,
     body_file: Path | None = None,
+    *,
+    cloud: bool = False,
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
+
+    from .cloud import check
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -188,6 +192,9 @@ def summarize(
                 if missing:
                     modes[url] = "both" if len(missing) == 2 else missing[0]
                     pending.append((url, name, title))
+            if cloud:
+                modes = check(modes)
+                pending = [row for row in pending if row[0] in modes]
             texts: dict[str, str] = {}
             failed = False
             if body_file is not None:
@@ -227,6 +234,11 @@ def summarize(
                 for size, url, s, title in selected[:limit]:
                     body = texts[url]
                     mode = modes[url]
+                    if cloud:
+                        reserved = check({url: mode}, reserve=True)
+                        if not reserved:
+                            continue
+                        mode = reserved[url]
                     schema = FORMATS[mode]
                     message = api.messages.create(
                         model=model,
