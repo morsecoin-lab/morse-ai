@@ -172,3 +172,23 @@ check provider usage and local results first, then retry sync if possible. If no
 can be recovered, an operator must review the specific news.ai_requests row before
 manually removing it for a paid retry. Wait until the next KST day to preserve today's count.
 Never remove reservations while a worker might still be processing them.
+
+## Scheduled Lambda entry point
+
+Handler: morse_ai.pipeline.handler. Apply migrations 033 and 034 first.
+By default the handler returns disabled. Invocation payloads cannot enable paid work.
+Set MORSE_PIPELINE_ENABLED=true only for an authorized live run with NEWS_DATABASE_URL
+and ANTHROPIC_API_KEY in the environment. Use a dedicated function and writable temporary
+storage. Allow more than two minutes for the function. No AWS resources are provisioned here.
+
+The worker syncs collected metadata, classifies up to 30 articles, syncs analyses,
+then checks the latest recommendations for archived URLs and requests up to five
+summaries, subject to shared daily reservations. Only publisher RSS bodies allowed
+by the editor are used. Missing languages can be filled on a later invocation.
+
+Committed SQLite results are synced after each AI stage even when a stage fails.
+A warm retry first syncs the previous archive. Feed failures are reported after
+processing available sources. The worker checks for 120 seconds remaining before
+starting AI calls. This does not guarantee recovery from a hard timeout. Temporary
+storage may disappear between invocations. Review outstanding reservations manually
+if a worker terminates before its results reach Supabase.

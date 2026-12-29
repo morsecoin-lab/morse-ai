@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
@@ -149,6 +150,8 @@ def summarize(
     body_file: Path | None = None,
     *,
     cloud: bool = False,
+    recommended_urls: set[str] | None = None,
+    before_call: Callable[[], None] | None = None,
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
 
@@ -166,18 +169,26 @@ def summarize(
             if saved:
                 show_saved(db, model, language, source, limit)
                 return 0
-            candidates = db.execute(
-                """WITH ranked AS (
-                SELECT url,recommended,row_number() OVER (
-                    PARTITION BY url ORDER BY created_at DESC,rowid DESC) AS rank
-                FROM analyses)
-                SELECT a.url,a.source,a.title,group_concat(s.prompt_version)
-                FROM articles a JOIN ranked r USING(url)
-                LEFT JOIN summaries s ON s.url=a.url AND s.model=? AND s.prompt_version IN (?,?,?)
-                WHERE rank=1 AND recommended=1 AND (? IS NULL OR a.source=?)
-                GROUP BY a.url""",
-                (model, *VERSIONS.values(), source, source),
-            ).fetchall()
+            if recommended_urls is None:
+                candidates = db.execute(
+                    """WITH ranked AS (
+                    SELECT url,recommended,row_number() OVER (
+                        PARTITION BY url ORDER BY created_at DESC,rowid DESC) AS rank
+                    FROM analyses)
+                    SELECT a.url,a.source,a.title,group_concat(s.prompt_version)
+                    FROM articles a JOIN ranked r USING(url)
+                    LEFT JOIN summaries s ON s.url=a.url AND s.model=?
+                      AND s.prompt_version IN (?,?,?)
+                    WHERE rank=1 AND recommended=1 AND (? IS NULL OR a.source=?)
+                    GROUP BY a.url""",
+                    (model, *VERSIONS.values(), source, source),
+                ).fetchall()
+            else:
+                candidates = [
+                    (url, name, title, None)
+                    for url, name, title in db.execute("SELECT url,source,title FROM articles")
+                    if url in recommended_urls and (not source or name == source)
+                ]
             pending = []
             modes = {}
             for url, name, title, previous in candidates:
@@ -233,6 +244,8 @@ def summarize(
             with Anthropic(api_key=key, timeout=60, max_retries=0) as api:
                 for size, url, s, title in selected[:limit]:
                     body = texts[url]
+                    if before_call:
+                        before_call()
                     mode = modes[url]
                     if cloud:
                         reserved = check({url: mode}, reserve=True)
