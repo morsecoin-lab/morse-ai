@@ -155,7 +155,7 @@ def summarize(
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
 
-    from .cloud import check
+    from .cloud import check, reserve_call
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -248,10 +248,10 @@ def summarize(
                         before_call()
                     mode = modes[url]
                     if cloud:
-                        reserved = check({url: mode}, reserve=True)
+                        reserved = reserve_call(url, mode, before_call)
                         if not reserved:
                             continue
-                        mode = reserved[url]
+                        mode = reserved
                     schema = FORMATS[mode]
                     message = api.messages.create(
                         model=model,

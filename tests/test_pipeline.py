@@ -70,3 +70,55 @@ def test_cold_recommendations(tmp_path: Path) -> None:
     with patch("morse_ai.cloud.check", return_value={}) as check:
         assert summarize(path, 5, False, cloud=True, recommended_urls={"a"}) == 0
         check.assert_called_once_with({"a": "both"})
+
+
+@pytest.mark.parametrize("mode", ["headline", "both"])
+def test_timeout_after_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from morse_ai.classifier import classify
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setenv("NEWS_DATABASE_URL", "fake")
+    path = tmp_path / "db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE articles(url,source,title,published_at)")
+        db.execute("INSERT INTO articles VALUES ('a','rsgb','CW',null)")
+    guard = Mock(side_effect=[None, TimeoutError("secret")])
+    with (
+        patch("anthropic.Anthropic") as client,
+        patch("morse_ai.editor.bodies", return_value={"a": "news" * 100}),
+        patch("morse_ai.cloud.psycopg.connect") as connect,
+    ):
+        execute = connect.return_value.__enter__.return_value.execute
+        execute.return_value.fetchall.return_value = [("a", mode)]
+        with pytest.raises(TimeoutError):
+            if mode == "headline":
+                classify(path, 1, True, cloud=True, before_call=guard)
+            else:
+                summarize(path, 1, True, cloud=True, before_call=guard, recommended_urls={"a"})
+        client.return_value.__enter__.return_value.messages.create.assert_not_called()
+        _, reserve, cancel = execute.call_args_list
+        assert "reserve_guarded" in reserve.args[0]
+        assert "cancel_unsent" in cancel.args[0]
+        assert reserve.args[1][-1] == cancel.args[1][0]
+
+
+def test_checkpoint_masks_no_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MORSE_PIPELINE_ENABLED", "true")
+    monkeypatch.setenv("NEWS_DATABASE_URL", "fake")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    monkeypatch.setattr(pipeline, "gettempdir", lambda: str(tmp_path))
+    ctx = Mock()
+    ctx.get_remaining_time_in_millis.return_value = 900000
+    with (
+        patch("morse_ai.pipeline.collect", return_value=0),
+        patch("morse_ai.pipeline.classify", side_effect=TimeoutError("private")),
+        patch("morse_ai.pipeline.sync", side_effect=[0, 1]),
+        pytest.raises(RuntimeError) as exc,
+    ):
+        pipeline.handler({}, ctx)
+    assert str(exc.value) == "Pipeline failed (TimeoutError -> RuntimeError)"

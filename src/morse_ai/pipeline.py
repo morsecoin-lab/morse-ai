@@ -87,5 +87,8 @@ def handler(event: object, context: Context) -> dict[str, str]:
         with open(os.devnull, "w") as sink, redirect_stdout(sink):
             status = run(Path(gettempdir()) / "morse-news.sqlite3", context)
     except Exception as exc:
-        raise RuntimeError(f"Pipeline failed ({type(exc).__name__})") from None
+        kinds = [type(exc).__name__]
+        if exc.__context__ is not None:
+            kinds.insert(0, type(exc.__context__).__name__)
+        raise RuntimeError(f"Pipeline failed ({' -> '.join(kinds)})") from None
     return {"status": status}

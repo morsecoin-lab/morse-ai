@@ -63,7 +63,7 @@ def classify(
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
 
-    from .cloud import check
+    from .cloud import check, reserve_call
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -96,7 +96,7 @@ def classify(
                 for url, source, title in pending:
                     if before_call:
                         before_call()
-                    if cloud and not check({url: "headline"}, reserve=True):
+                    if cloud and not reserve_call(url, "headline", before_call):
                         continue
                     payload = json.dumps(
                         {"source": source, "title": title[:500]}, ensure_ascii=False

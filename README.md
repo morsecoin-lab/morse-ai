@@ -192,3 +192,8 @@ processing available sources. The worker checks for 120 seconds remaining before
 starting AI calls. This does not guarantee recovery from a hard timeout. Temporary
 storage may disappear between invocations. Review outstanding reservations manually
 if a worker terminates before its results reach Supabase.
+
+Apply migration 035 before running the Lambda handler. It checks time again after
+reserving and cancels only its own unsent reservation on timeout. A provider
+timeout after dispatch still counts. If cancellation fails, review the reservation
+manually as described above.
