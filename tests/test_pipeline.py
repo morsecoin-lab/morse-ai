@@ -122,3 +122,54 @@ def test_checkpoint_masks_no_failure(tmp_path: Path, monkeypatch: pytest.MonkeyP
     ):
         pipeline.handler({}, ctx)
     assert str(exc.value) == "Pipeline failed (TimeoutError -> RuntimeError)"
+
+
+def test_lambda_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "test")
+    monkeypatch.setenv("NEWS_DATABASE_URL", "old")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("MORSE_PIPELINE_ENABLED", raising=False)
+    with patch("morse_ai.pipeline.boto3.client") as client:
+        assert pipeline.handler({}, Mock()) == {"status": "disabled"}
+        client.assert_not_called()
+        monkeypatch.setenv("MORSE_PIPELINE_ENABLED", "true")
+        get = client.return_value.get_parameters
+        for value in ("first", "rotated"):
+            get.return_value = {
+                "Parameters": [
+                    {"Type": "SecureString", "Name": name, "Value": value + key}
+                    for name, key in reversed(pipeline.PARAMETERS.items())
+                ]
+            }
+            with pytest.raises(TimeoutError), pipeline.credentials():
+                assert os.environ["NEWS_DATABASE_URL"] == value + "NEWS_DATABASE_URL"
+                assert os.environ["ANTHROPIC_API_KEY"] == value + "ANTHROPIC_API_KEY"
+                raise TimeoutError()
+            assert os.getenv("NEWS_DATABASE_URL") == "old"
+            assert "ANTHROPIC_API_KEY" not in os.environ
+        get.assert_called_with(Names=list(pipeline.PARAMETERS), WithDecryption=True)
+        client.assert_called_with("ssm", region_name="ap-northeast-2")
+
+
+def test_lambda_rejects_invalid_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "test")
+    monkeypatch.setenv("MORSE_PIPELINE_ENABLED", "true")
+    with patch("morse_ai.pipeline.boto3.client") as client, patch("morse_ai.pipeline.run") as run:
+        get = client.return_value.get_parameters
+        get.side_effect = [
+            {"Parameters": []},
+            {
+                "Parameters": [
+                    {"Name": name, "Value": "plain", "Type": "String"}
+                    for name in pipeline.PARAMETERS
+                ]
+            },
+            RuntimeError("private"),
+        ]
+        for _ in range(3):
+            with pytest.raises(RuntimeError) as err:
+                pipeline.handler({}, Mock())
+            assert "private" not in str(err.value)
+        run.assert_not_called()
