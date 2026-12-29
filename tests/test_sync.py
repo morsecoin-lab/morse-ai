@@ -43,6 +43,8 @@ def test_sync_batches_and_rollback(
         assert main() == 0
         assert "New: 2 | Duplicates: 249" in capsys.readouterr().out
         assert [len(call.args[1]) for call in cursor.executemany.call_args_list] == [250, 1]
+        assert sync(path, summaries=True) == 0
+        assert "Summaries: 0" in capsys.readouterr().out
         cursor.executemany.side_effect = [None, psycopg.OperationalError("sensitive")]
         assert main() == 1
         assert transaction.__exit__.call_args.args[0] is psycopg.OperationalError
@@ -78,3 +80,39 @@ def test_analysis_sync_order_and_rollback(
         assert main() == 1
         assert tx.__exit__.call_args.args[0] is psycopg.IntegrityError
         assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_summary_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    monkeypatch.setenv("NEWS_DATABASE_URL", "fake")
+    path = tmp_path / "archive.db"
+    monkeypatch.setattr(sys, "argv", ["morse_ai", "sync", "--summaries", "--db", str(path)])
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE articles(url,source,title,published_at,collected_at)")
+        db.execute("INSERT INTO articles VALUES ('url','test','title',null,'2026-01-01')")
+        db.execute("""CREATE TABLE summaries(url,model,prompt_version,summary,body_chars,
+            input_tokens,output_tokens,created_at)""")
+        db.execute("""INSERT INTO summaries VALUES
+            ('url','m','ko','ko',100,10,20,'2026-01-01'),
+            ('url','m','failed',null,100,10,20,'2026-01-01')""")
+        if not legacy:
+            db.execute("ALTER TABLE summaries ADD COLUMN summary_en TEXT")
+            db.execute("ALTER TABLE summaries ADD COLUMN body_source TEXT DEFAULT 'rss'")
+            db.execute("""INSERT INTO summaries VALUES
+                ('url','m','en',null,100,10,20,'2026-01-01','en','local'),
+                ('url','m','both','ko',100,10,20,'2026-01-01','en','rss')""")
+    with patch("morse_ai.sync.psycopg.connect") as connect:
+        tx = connect.return_value
+        cursor = tx.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor.rowcount = 1
+        assert main() == 0
+        article, draft = cursor.executemany.call_args_list
+        assert "news.articles" in article.args[0]
+        assert "news.summaries" in draft.args[0]
+        expected: list[tuple[str | None, str | None, str]] = [("ko", None, "rss")]
+        if not legacy:
+            expected.extend([(None, "en", "local"), ("ko", "en", "rss")])
+        assert [row[3:6] for row in draft.args[1]] == expected
+        cursor.executemany.side_effect = [None, psycopg.IntegrityError()]
+        assert main() == 1
+        assert tx.__exit__.call_args.args[0] is psycopg.IntegrityError
