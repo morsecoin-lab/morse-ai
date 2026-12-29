@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
@@ -52,11 +53,17 @@ FAILURES = """CREATE TABLE IF NOT EXISTS analysis_failures (
 
 
 def classify(
-    path: Path, limit: int, execute: bool, retry_failed: bool = False, *, cloud: bool = False
+    path: Path,
+    limit: int,
+    execute: bool,
+    retry_failed: bool = False,
+    *,
+    cloud: bool = False,
+    before_call: Callable[[], None] | None = None,
 ) -> int:
     from anthropic import Anthropic, AnthropicError, transform_schema
 
-    from .cloud import check
+    from .cloud import check, reserve_call
 
     env = dotenv_values(".env", interpolate=False)
     model = os.getenv("ANTHROPIC_MODEL") or env.get("ANTHROPIC_MODEL") or MODEL
@@ -87,7 +94,9 @@ def classify(
                 return 0
             with Anthropic(api_key=key, timeout=45, max_retries=0) as client:
                 for url, source, title in pending:
-                    if cloud and not check({url: "headline"}, reserve=True):
+                    if before_call:
+                        before_call()
+                    if cloud and not reserve_call(url, "headline", before_call):
                         continue
                     payload = json.dumps(
                         {"source": source, "title": title[:500]}, ensure_ascii=False
