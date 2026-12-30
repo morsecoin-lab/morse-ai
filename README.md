@@ -177,8 +177,16 @@ Never remove reservations while a worker might still be processing them.
 
 Handler: morse_ai.pipeline.handler. Apply migrations 033 and 034 first.
 By default the handler returns disabled. Invocation payloads cannot enable paid work.
-Set MORSE_PIPELINE_ENABLED=true only for an authorized live run with NEWS_DATABASE_URL
-and ANTHROPIC_API_KEY in the environment. Use a dedicated function and writable temporary
+Set MORSE_PIPELINE_ENABLED=true only for an authorized live run.
+Lambda sets AWS_LAMBDA_FUNCTION_NAME. On each enabled invocation the handler reads
+two SecureString parameters from Parameter Store in ap-northeast-2 with decryption:
+- /morse-ai/production/NEWS_DATABASE_URL
+- /morse-ai/production/ANTHROPIC_API_KEY
+
+Grant the execution role ssm:GetParameters on those two parameter ARNs.
+Do not package .env or configure raw secrets in the Lambda console.
+Missing, blank or unencrypted parameters stop the invocation before collection.
+Local execution continues to use environment variables. Use a dedicated function and writable temporary
 storage. Allow more than two minutes for the function. No AWS resources are provisioned here.
 
 The worker syncs collected metadata, classifies up to 30 articles, syncs analyses,

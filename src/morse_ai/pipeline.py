@@ -2,11 +2,13 @@
 
 import os
 import sqlite3
-from contextlib import closing, redirect_stdout
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, redirect_stdout
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Protocol
 
+import boto3  # type: ignore[import-untyped]
 import httpx
 import psycopg
 
@@ -77,11 +79,54 @@ def run(path: Path, context: Context) -> str:
     return "completed"
 
 
+PARAMETERS = {
+    "/morse-ai/production/NEWS_DATABASE_URL": "NEWS_DATABASE_URL",
+    "/morse-ai/production/ANTHROPIC_API_KEY": "ANTHROPIC_API_KEY",
+}
+
+
+@contextmanager
+def credentials() -> Iterator[None]:
+    if not os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        if not all(os.getenv(k) for k in PARAMETERS.values()):
+            raise RuntimeError("Missing pipeline credentials")
+        yield
+        return
+
+    # Re-read on warm invocations so rotations do not require a redeploy.
+    try:
+        response = boto3.client("ssm", region_name="ap-northeast-2").get_parameters(
+            Names=list(PARAMETERS), WithDecryption=True
+        )
+        values = {
+            PARAMETERS[item["Name"]]: item["Value"]
+            for item in response["Parameters"]
+            if item["Type"] == "SecureString" and item["Value"].strip()
+        }
+    except Exception:
+        raise RuntimeError("Parameter Store lookup failed") from None
+    if response.get("InvalidParameters") or len(values) != len(PARAMETERS):
+        raise RuntimeError("Missing secure pipeline credentials")
+    previous = {key: os.getenv(key) for key in values}
+    try:
+        os.environ.update(values)
+        yield
+    finally:
+        for key, old in previous.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+
 def handler(event: object, context: Context) -> dict[str, str]:
     if os.getenv("MORSE_PIPELINE_ENABLED") != "true":
         return {"status": "disabled"}
-    if not all(os.getenv(k) for k in ("NEWS_DATABASE_URL", "ANTHROPIC_API_KEY")):
-        raise RuntimeError("Missing pipeline credentials")
+    with credentials():
+        return execute(context)
+
+
+def execute(context: Context) -> dict[str, str]:
     # Reuse committed results on warm retries. Never log publisher text or drafts.
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink):
