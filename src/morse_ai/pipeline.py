@@ -137,3 +137,26 @@ def execute(context: Context) -> dict[str, str]:
             kinds.insert(0, type(exc.__context__).__name__)
         raise RuntimeError(f"Pipeline failed ({' -> '.join(kinds)})") from None
     return {"status": status}
+
+
+def connection_check(event: object, context: Context) -> dict[str, str]:
+    """Validate the deployed read path without starting collection or paid AI calls."""
+    try:
+        with (
+            credentials(),
+            psycopg.connect(
+                os.environ["NEWS_DATABASE_URL"],
+                connect_timeout=10,
+                sslmode="require",
+                prepare_threshold=None,
+            ) as db,
+        ):
+            db.read_only = True
+            row = db.execute(
+                "SELECT current_user, count(*) FROM news.recommended_urls(ARRAY[]::text[])"
+            ).fetchone()
+            if row != ("morse_news_ingest", 0):
+                raise RuntimeError("Unexpected database role")
+    except Exception as exc:
+        raise RuntimeError(f"Connection check failed ({type(exc).__name__})") from None
+    return {"status": "connected"}
