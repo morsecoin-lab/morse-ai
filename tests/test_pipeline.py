@@ -186,7 +186,7 @@ def test_connection_check(monkeypatch: pytest.MonkeyPatch) -> None:
         db = connect.return_value.__enter__.return_value
         db.execute.return_value.fetchone.return_value = ("morse_news_ingest", 0)
         assert pipeline.connection_check({}, Mock()) == {"status": "connected"}
-        assert db.read_only
+        assert db.read_only is True
         db.execute.return_value.fetchone.return_value = ("wrong", 0)
         with pytest.raises(RuntimeError, match="Connection check failed"):
             pipeline.connection_check({}, Mock())
