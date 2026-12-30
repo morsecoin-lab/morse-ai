@@ -205,3 +205,13 @@ Apply migration 035 before running the Lambda handler. It checks time again afte
 reserving and cancels only its own unsent reservation on timeout. A provider
 timeout after dispatch still counts. If cancellation fails, review the reservation
 manually as described above.
+
+### Console upload
+
+Run uv run --locked python scripts/build_lambda.py. Upload dist/morse-ai-lambda.zip
+to Python 3.12 x86_64 in Seoul. Use morse_ai.pipeline.connection_check as the first
+handler with an empty test event and MORSE_PIPELINE_ENABLED=false. This reads both
+SecureString settings and checks the database writer identity and recommendation
+lookup. It does not validate the Claude key against the provider or call any model.
+After a connected result, switch to morse_ai.pipeline.handler and verify disabled
+before authorizing live processing. Do not attach a schedule during these checks.
