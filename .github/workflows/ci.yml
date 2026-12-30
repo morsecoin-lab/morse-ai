@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -35,7 +35,7 @@ jobs:
       - name: Lint
         run: uv run --no-sync ruff check . --output-format=github
       - name: Check types
-        run: uv run --no-sync mypy src tests
+        run: uv run --no-sync mypy src tests scripts
       - name: Run tests and enforce coverage
         run: |
           uv run --no-sync pytest -q --strict-markers --cov=morse_ai --cov-branch \
@@ -45,3 +45,72 @@ jobs:
         run: |
           uv run --no-sync python -m morse_ai --version
           uv run --no-sync python -m morse_ai collect --help
+      - name: Build and smoke test the Linux Lambda ZIP
+        run: |
+          uv run --no-sync python scripts/build_lambda.py
+          unzip -q dist/morse-ai-lambda.zip -d "$RUNNER_TEMP/lambda"
+          uv run --no-sync python -I -S - <<'PY'
+          import os, sys
+          sys.path.insert(0, os.environ["RUNNER_TEMP"] + "/lambda")
+          os.environ["MORSE_PIPELINE_ENABLED"] = "false"
+          from morse_ai import pipeline
+          assert callable(pipeline.connection_check)
+          assert pipeline.handler({}, None) == {"status": "disabled"}
+          PY
+          cd dist
+          sha256sum morse-ai-lambda.zip > SHA256SUMS
+      - name: Save verified deployment package
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lambda-${{ github.run_id }}
+          path: |
+            dist/morse-ai-lambda.zip
+            dist/SHA256SUMS
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    needs: verify
+    if: >-
+      github.repository == 'morsecoin-lab/morse-ai' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.AWS_LAMBDA_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      FUNCTION_NAME: morse-ai-news-pipeline
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lambda-${{ github.run_id }}
+      - name: Verify ZIP checksum
+        run: sha256sum --check SHA256SUMS
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_LAMBDA_DEPLOY_ROLE_ARN }}
+          aws-region: ap-northeast-2
+          role-session-name: morse-ai-${{ github.run_id }}
+          mask-aws-account-id: true
+      - name: Update Lambda code and verify deployed digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          config() {
+            aws lambda get-function-configuration --function-name "$FUNCTION_NAME" --query "$1" --output text
+          }
+          revision=$(config RevisionId)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          digest=$(openssl dgst -sha256 -binary morse-ai-lambda.zip | openssl base64 -A)
+          if [[ "$(config CodeSha256)" != "$digest" ]]; then
+            aws lambda update-function-code --function-name "$FUNCTION_NAME" \
+              --revision-id "$revision" --zip-file fileb://morse-ai-lambda.zip --query LastUpdateStatus
+          fi
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+          test "$(config CodeSha256)" = "$digest"

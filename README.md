@@ -215,3 +215,27 @@ SecureString settings and checks the database writer identity and recommendation
 lookup. It does not validate the Claude key against the provider or call any model.
 After a connected result, switch to morse_ai.pipeline.handler and verify disabled
 before authorizing live processing. Do not attach a schedule during these checks.
+
+### GitHub Actions deployment
+
+CI builds and imports the locked ZIP on Linux. PRs cannot run the deploy job.
+Pushes to main and manual CI runs on main deploy after verification only when
+the repository variable AWS_LAMBDA_DEPLOY_ROLE_ARN is set.
+
+1. Protect main and require review of workflows and production code. The deploy role
+   can replace code running with the Lambda execution role's privileges.
+2. In IAM add the GitHub OpenID Connect provider if absent. Use
+   https://token.actions.githubusercontent.com and audience sts.amazonaws.com.
+3. Replace ACCOUNT_ID in both templates with the AWS account hosting Lambda.
+   Create a separate role named morse-ai-github-deploy using
+   [the trust policy](infra/github-trust.json) as the custom trust policy and
+   [the permissions policy](infra/github-permissions.json) as an inline policy.
+   The subject uses this repository's immutable GitHub IDs. Recheck after transfers.
+4. Under Settings → Secrets and variables → Actions → Variables, set
+   AWS_LAMBDA_DEPLOY_ROLE_ARN to the new role ARN. No static AWS keys are needed.
+5. Run CI manually on main and check the deploy job. The scheduler must target the
+   unqualified function or $LATEST. The workflow verifies the ZIP digest without
+   invoking Lambda, publishing a version or changing the handler, schedule or secrets.
+
+Remove the variable to pause subsequent deployments. Revert the offending commit
+through a reviewed PR to rebuild the previous code. ZIP artifacts expire after three days.
